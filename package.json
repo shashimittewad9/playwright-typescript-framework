@@ -1,0 +1,29 @@
+{
+  "name": "playwright-typescript-framework",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright + TypeScript UI, API and accessibility test automation framework",
+  "scripts": {
+    "test": "playwright test",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:api": "playwright test --project=api",
+    "test:ui": "playwright test --project=chromium --project=firefox --project=webkit",
+    "test:mobile": "playwright test --project=mobile-chrome --project=mobile-safari",
+    "report": "playwright show-report",
+    "allure": "allure serve allure-results",
+    "lint": "eslint . && prettier --check .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@faker-js/faker": "^10.6.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.0.0",
+    "allure-playwright": "^3.16.0",
+    "dotenv": "^18.0.10",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}
