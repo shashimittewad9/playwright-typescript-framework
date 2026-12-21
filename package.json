@@ -9,6 +9,7 @@
     "test:api": "playwright test --project=api",
     "test:ui": "playwright test --project=chromium --project=firefox --project=webkit",
     "test:mobile": "playwright test --project=mobile-chrome --project=mobile-safari",
+    "test:visual": "playwright test --project=visual",
     "report": "playwright show-report",
     "allure": "allure serve allure-results",
     "lint": "eslint . && prettier --check .",

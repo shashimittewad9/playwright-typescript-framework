@@ -4,3 +4,5 @@ test-results
 allure-results
 .auth
 package-lock.json
+blob-report
+all-blob-reports

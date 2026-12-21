@@ -5,6 +5,26 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      grep:
+        description: 'Run only tests with this tag, for example @smoke, @mobile or @visual (empty runs all)'
+        default: ''
+      update_snapshots:
+        description: 'Record new visual baselines on this branch instead of testing'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 2 * * *' # every night at 7:30 IST
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GREP: ${{ github.event.inputs.grep }}
 
 jobs:
   checks:
@@ -19,8 +39,32 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
 
+  update-snapshots:
+    needs: checks
+    if: github.event.inputs.update_snapshots == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --project=visual --update-snapshots=all
+      - name: Commit the new baselines
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tests/visual/__screenshots__
+          git diff --cached --quiet || git commit -m "Record visual baselines (run ${{ github.run_number }})"
+          git push
+
   api:
     needs: checks
+    if: github.event.inputs.update_snapshots != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,15 +73,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright test --project=api
+      - name: Run API tests
+        run: npx playwright test --project=api ${GREP:+--grep "$GREP"} --pass-with-no-tests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: report-api
-          path: playwright-report/
+          name: results-api
+          path: |
+            blob-report/
+            allure-results/
 
   ui:
     needs: checks
+    if: github.event.inputs.update_snapshots != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -51,14 +99,99 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps
-      - name: Run UI and mobile-web tests (shard ${{ matrix.shard }})
+      - name: Run UI, mobile-web and visual tests (shard ${{ matrix.shard }})
         run: >
           npx playwright test --project=chromium --project=firefox --project=webkit
-          --project=mobile-chrome --project=mobile-safari --shard=${{ matrix.shard }}
+          --project=mobile-chrome --project=mobile-safari --project=visual
+          --shard=${{ matrix.shard }} ${GREP:+--grep "$GREP"} --pass-with-no-tests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: report-ui-${{ strategy.job-index }}
+          name: results-ui-${{ strategy.job-index }}
           path: |
-            playwright-report/
+            blob-report/
             allure-results/
+
+  report:
+    needs: [api, ui]
+    if: always() && github.event.inputs.update_snapshots != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: all-results
+      - name: Merge the shard reports into one Playwright HTML report
+        run: |
+          mkdir -p all-blob-reports allure-results
+          for d in all-results/*; do
+            cp "$d"/blob-report/*.zip all-blob-reports/ 2>/dev/null || true
+            cp -r "$d"/allure-results/. allure-results/ 2>/dev/null || true
+          done
+          npx playwright merge-reports --reporter html ./all-blob-reports
+      - name: Keep the trend from the last published report
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: last-report
+      - name: Add run details to the Allure report
+        run: |
+          if [ -d last-report/allure/history ]; then cp -r last-report/allure/history allure-results/; fi
+          cat > allure-results/executor.json <<EOF
+          {"name": "GitHub Actions", "type": "github", "buildName": "Run ${{ github.run_number }}",
+           "buildUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+           "reportName": "Playwright + TypeScript framework"}
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the site with both reports
+        run: |
+          npm install -g allure-commandline
+          allure generate allure-results -o site/allure --clean
+          cp -r playwright-report site/playwright
+          cat > site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Playwright + TypeScript framework: test reports</title>
+          <style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px;color:#0f172a}
+          a{display:block;margin:12px 0;padding:16px;border:1px solid #cbd5e1;border-radius:10px;text-decoration:none;color:#0f172a}
+          a:hover{border-color:#0ea5e9}small{color:#475569}</style></head>
+          <body><h1>Test reports</h1>
+          <p>Latest run of <a style="display:inline;border:0;padding:0;color:#0369a1" href="https://github.com/shashimittewad9/playwright-typescript-framework">playwright-typescript-framework</a>.</p>
+          <a href="allure/"><strong>Allure report</strong><br><small>Suites, history trend, failures with traces</small></a>
+          <a href="playwright/"><strong>Playwright HTML report</strong><br><small>Every browser and shard, with traces and screenshots on failure</small></a>
+          </body></html>
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: site
+
+  publish:
+    needs: report
+    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-reports
+          path: site
+      - name: Publish the reports to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: site
+          force_orphan: true
+          commit_message: 'Publish test reports for run ${{ github.run_number }}'
